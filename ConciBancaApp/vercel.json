@@ -1,0 +1,5 @@
+{
+  "installCommand": "npm install && npm --prefix frontend ci",
+  "buildCommand": "npm run build",
+  "outputDirectory": "frontend/dist"
+}
