@@ -14,26 +14,29 @@ npm run build
 npm test
 ```
 
-Para ejecutar las funciones localmente, instala Vercel CLI (`npm install -g vercel`),
-crea `.env` desde `.env.example`, reemplaza sus valores por las credenciales de tu
-proyecto Supabase y ejecuta:
+Para ejecutar la aplicacion localmente, crea `.env` desde `.env.example` y configura
+los valores del proyecto Supabase:
 
 ```bash
 cp .env.example .env
-vercel dev
+npm run dev:api
 ```
+
+Inicia el frontend en otra terminal con `npm --prefix frontend run dev` y abre
+http://localhost:5173. El API local usa las mismas funciones que Vercel.
 
 ## Supabase
 
 1. Crea un proyecto PostgreSQL en Supabase.
 2. Ejecuta `supabase/migrations/20261209180000_initial_schema.sql` en el SQL Editor.
    La migracion crea el esquema protegido y carga los datos demostrativos de enero de 2026.
-3. Configura `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` en los entornos local y de Vercel.
-   La clave `service_role` es secreta: no la uses en variables `VITE_*` ni en el frontend.
+3. En Authentication, crea el usuario individual y desactiva el registro público.
+4. Configura `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `VITE_SUPABASE_URL` y
+   `VITE_SUPABASE_PUBLISHABLE_KEY` localmente y en Vercel.
 
-Las funciones consultan Supabase en el servidor. Row Level Security esta activado en las
-tablas y la clave de servicio solo se usa desde las funciones; no se exponen escrituras
-publicas.
+Las tablas tienen RLS habilitado y solo permiten lectura a usuarios autenticados. Las
+funciones exigen el token de sesión de Supabase; no configures una clave `service_role`
+en el frontend ni habilites el registro público.
 
 ## Despliegue en Vercel
 
@@ -41,8 +44,8 @@ Importa el repositorio en Vercel usando la raiz del proyecto `ConciBancaApp`. La
 configuracion de `vercel.json` compila `frontend/` y publica sus archivos estaticos; las
 funciones de `api/` quedan disponibles bajo `/api`.
 
-Define `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` en Project Settings > Environment
-Variables antes del despliegue. Endpoints disponibles:
+Define las cuatro variables indicadas arriba en Project Settings > Environment Variables
+antes del despliegue. Endpoints disponibles:
 
 - `GET /api/health`
 - `GET /api/companies`

@@ -31,7 +31,19 @@ alter table public.companies enable row level security;
 alter table public.reconciliations enable row level security;
 alter table public.dashboard_metrics enable row level security;
 
-grant select on public.companies, public.reconciliations, public.dashboard_metrics to service_role;
+grant select on public.companies, public.reconciliations, public.dashboard_metrics to authenticated;
+
+drop policy if exists "Authenticated read companies" on public.companies;
+create policy "Authenticated read companies"
+  on public.companies for select to authenticated using (auth.uid() is not null);
+
+drop policy if exists "Authenticated read reconciliations" on public.reconciliations;
+create policy "Authenticated read reconciliations"
+  on public.reconciliations for select to authenticated using (auth.uid() is not null);
+
+drop policy if exists "Authenticated read dashboard metrics" on public.dashboard_metrics;
+create policy "Authenticated read dashboard metrics"
+  on public.dashboard_metrics for select to authenticated using (auth.uid() is not null);
 
 insert into public.companies (name, short_name, account, bank, currency)
 values (

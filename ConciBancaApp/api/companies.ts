@@ -12,7 +12,7 @@ type Company = {
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "GET") return methodNotAllowed(res);
 
-  const supabase = getSupabaseClient(res);
+  const supabase = getSupabaseClient(req, res);
   if (!supabase) return;
 
   const { data, error } = await supabase

@@ -1,3 +1,5 @@
+import { supabase } from './supabase'
+
 export type Company = {
   name: string
   shortName: string
@@ -25,7 +27,15 @@ export type DashboardMetrics = {
 }
 
 export async function fetchApi<T>(path: string): Promise<T> {
-  const response = await fetch(path)
+  if (!supabase) throw new Error('Supabase authentication is not configured.')
+
+  const { data, error } = await supabase.auth.getSession()
+  if (error) throw error
+  if (!data.session) throw new Error('Sign in to access this data.')
+
+  const response = await fetch(path, {
+    headers: { Authorization: `Bearer ${data.session.access_token}` },
+  })
   const body: unknown = await response.json()
 
   if (!response.ok) {

@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   AlertTriangle, ArrowLeftRight, BarChart3, Building2, ChevronDown,
-  Download, Eye, FileCheck2, FileText, LayoutDashboard, Landmark,
+  Download, Eye, FileCheck2, FileText, LayoutDashboard, Landmark, LogOut,
   Plus, Search, Settings, UploadCloud, WalletCards, X
 } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import * as XLSX from 'xlsx'
 import jsPDF from 'jspdf'
+import type { Session } from '@supabase/supabase-js'
 import { fetchApi, type Company, type DashboardMetrics, type Reconciliation } from './api'
+import { supabase } from './supabase'
 import './App.css'
 
 type Movement = {
@@ -52,7 +54,13 @@ function money(value: number) {
 }
 
 function App() {
-  const [loggedIn, setLoggedIn] = useState(false)
+  const [session, setSession] = useState<Session | null>(null)
+  const [authReady, setAuthReady] = useState(!supabase)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [authError, setAuthError] = useState<string | null>(
+    supabase ? null : 'Supabase authentication is not configured.',
+  )
   const [screen, setScreen] = useState('Panel')
   const [search, setSearch] = useState('')
   const [selectedBank, setSelectedBank] = useState<number[]>([])
@@ -60,6 +68,51 @@ function App() {
   const [showUpload, setShowUpload] = useState(false)
   const [uploadType, setUploadType] = useState<'bank' | 'accounting'>('bank')
   const [toast, setToast] = useState('')
+
+  useEffect(() => {
+    if (!supabase) return
+
+    let active = true
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+      if (error) setAuthError(error.message)
+      setSession(data.session)
+      setAuthReady(true)
+    })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession)
+      setAuthReady(true)
+      if (nextSession) setAuthError(null)
+    })
+
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
+  }, [])
+
+  const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!supabase) {
+      setAuthError('Supabase authentication is not configured.')
+      return
+    }
+
+    setAuthError(null)
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+      if (error) throw error
+      setSession(data.session)
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const handleLogout = async () => {
+    if (!supabase) return
+    const { error } = await supabase.auth.signOut()
+    if (error) setAuthError(error.message)
+  }
 
   const notify = (message: string) => {
     setToast(message)
@@ -74,24 +127,25 @@ function App() {
     accountingMovements.filter(m => `${m.description} ${m.reference} ${m.amount}`.toLowerCase().includes(search.toLowerCase())),
   [search])
 
-  if (!loggedIn) {
+  if (!session) {
     return (
       <div className="login-page">
         <div className="login-brand">
           <div className="brand-mark"><Landmark size={28} /></div>
           <div><strong>ConciBanca</strong><span>Conciliacion inteligente</span></div>
         </div>
-        <div className="login-card">
+        <form className="login-card" onSubmit={handleLogin}>
           <div className="login-icon"><Landmark size={34} /></div>
           <h1>Bienvenido</h1>
-          <p>Accede a tu entorno de conciliaciones bancarias</p>
+          <p>{authReady ? 'Accede a tu entorno privado de conciliaciones' : 'Verificando sesión...'}</p>
           <label>Correo electronico</label>
-          <input defaultValue="contador@estudio.pe" />
+          <input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} />
           <label>Contraseña</label>
-          <input type="password" defaultValue="demo1234" />
-          <button onClick={() => setLoggedIn(true)}>Ingresar al sistema</button>
-          <small>Acceso de demostracion - no requiere autenticacion real</small>
-        </div>
+          <input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} />
+          {authError && <p role="alert">{authError}</p>}
+          <button type="submit" disabled={!authReady || !supabase}>Iniciar sesión</button>
+          <small>Acceso privado. La cuenta debe estar creada en Supabase Auth.</small>
+        </form>
       </div>
     )
   }
@@ -175,6 +229,7 @@ function App() {
           </div>
           <div className="top-actions">
             <button className="icon-button" title="Buscar"><Search size={18} /></button>
+            <button className="icon-button" title="Cerrar sesión" onClick={handleLogout}><LogOut size={18} /></button>
             <button className="primary" onClick={() => openUpload('bank')}><Plus size={17} /> Nueva conciliacion</button>
           </div>
         </header>

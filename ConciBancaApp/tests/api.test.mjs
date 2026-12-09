@@ -46,9 +46,9 @@ test("data endpoints reject methods other than GET", async () => {
 
 test("data endpoints report missing Supabase credentials", async () => {
   const previousUrl = process.env.SUPABASE_URL;
-  const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const previousKey = process.env.SUPABASE_PUBLISHABLE_KEY;
   delete process.env.SUPABASE_URL;
-  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.SUPABASE_PUBLISHABLE_KEY;
 
   try {
     for (const handler of [companies, dashboard, reconciliations]) {
@@ -57,12 +57,35 @@ test("data endpoints report missing Supabase credentials", async () => {
       await handler({ method: "GET" }, res);
 
       assert.equal(res.statusCode, 503);
-      assert.match(res.body.error, /credentials are not configured/i);
+      assert.match(res.body.error, /publishable key are not configured/i);
     }
   } finally {
     if (previousUrl === undefined) delete process.env.SUPABASE_URL;
     else process.env.SUPABASE_URL = previousUrl;
-    if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;
+    if (previousKey === undefined) delete process.env.SUPABASE_PUBLISHABLE_KEY;
+    else process.env.SUPABASE_PUBLISHABLE_KEY = previousKey;
+  }
+});
+
+test("data endpoints require an authenticated Supabase session", async () => {
+  const previousUrl = process.env.SUPABASE_URL;
+  const previousKey = process.env.SUPABASE_PUBLISHABLE_KEY;
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_PUBLISHABLE_KEY = "test-publishable-key";
+
+  try {
+    for (const handler of [companies, dashboard, reconciliations]) {
+      const res = createResponse();
+
+      await handler({ method: "GET", headers: {} }, res);
+
+      assert.equal(res.statusCode, 401);
+      assert.match(res.body.error, /sign in/i);
+    }
+  } finally {
+    if (previousUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = previousUrl;
+    if (previousKey === undefined) delete process.env.SUPABASE_PUBLISHABLE_KEY;
+    else process.env.SUPABASE_PUBLISHABLE_KEY = previousKey;
   }
 });
