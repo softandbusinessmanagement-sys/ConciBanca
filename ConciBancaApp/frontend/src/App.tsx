@@ -1,46 +1,16 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle, ArrowLeftRight, BarChart3, Building2, ChevronDown,
-  Download, Eye, FileCheck2, FileText, LayoutDashboard, Landmark, LogOut,
+  Download, Eye, FileCheck2, FileText, LayoutDashboard, Landmark,
   Plus, Search, Settings, UploadCloud, WalletCards, X
 } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import * as XLSX from 'xlsx'
 import jsPDF from 'jspdf'
-import type { Session } from '@supabase/supabase-js'
-import { fetchApi, type Company, type DashboardMetrics, type Reconciliation } from './api'
-import { supabase } from './supabase'
+import { fetchApi, fetchMovements, importMovements, matchMovements, type Company, type DashboardMetrics, type Movement, type Reconciliation } from './api'
+import { parseWorkbookData, type ImportRow } from './importing'
+import { findMatches } from './matching'
 import './App.css'
-
-type Movement = {
-  id: number
-  date: string
-  description: string
-  amount: number
-  type: 'Ingreso' | 'Egreso'
-  reference: string
-  status: 'matched' | 'possible' | 'review' | 'pending'
-  source: 'bank' | 'accounting'
-}
-
-const bankMovements: Movement[] = [
-  { id: 1, date: '05/01/2026', description: 'REVERSION AUTOMATICA ABONO', amount: 1325, type: 'Ingreso', reference: 'RA 1752', status: 'matched', source: 'bank' },
-  { id: 2, date: '05/01/2026', description: 'REVERSION AUTOMATICA ABONO', amount: 1404, type: 'Ingreso', reference: 'RA 1752', status: 'matched', source: 'bank' },
-  { id: 3, date: '05/01/2026', description: 'REVERSION AUTOMATICA ABONO', amount: 1500, type: 'Ingreso', reference: 'RA 1752', status: 'matched', source: 'bank' },
-  { id: 4, date: '05/01/2026', description: 'TRANSFERENCIA EXTERNA CARGO', amount: 1500, type: 'Egreso', reference: 'TE 1134', status: 'possible', source: 'bank' },
-  { id: 5, date: '05/01/2026', description: 'TRANSFERENCIA EXTERNA CARGO', amount: 5160, type: 'Egreso', reference: 'TE 1134', status: 'review', source: 'bank' },
-  { id: 6, date: '05/01/2026', description: 'TRANSFERENCIA INTERNA CARGO', amount: 1404, type: 'Egreso', reference: 'TI 1721', status: 'matched', source: 'bank' },
-  { id: 7, date: '09/01/2026', description: 'REVERSION AUTOMATICA ABONO', amount: 9158, type: 'Ingreso', reference: 'RA 1752', status: 'possible', source: 'bank' },
-]
-
-const accountingMovements: Movement[] = [
-  { id: 101, date: '05/01/2026', description: 'HURTADO LAZARO LILY ESTHER', amount: 1500, type: 'Egreso', reference: '25000034', status: 'matched', source: 'accounting' },
-  { id: 102, date: '05/01/2026', description: 'SAEZ ARZAPALO SILVIA ALICIA', amount: 1500, type: 'Egreso', reference: '25000037', status: 'matched', source: 'accounting' },
-  { id: 103, date: '05/01/2026', description: 'ORDAYA SEDANO LUIS ANGEL', amount: 1500, type: 'Egreso', reference: '25000038', status: 'possible', source: 'accounting' },
-  { id: 104, date: '05/01/2026', description: 'ALMACENES DIGITALES Y COMERCIALES', amount: 1404, type: 'Egreso', reference: '25000045', status: 'matched', source: 'accounting' },
-  { id: 105, date: '05/01/2026', description: 'INVERSIONES TECNOLOGICAS...', amount: 5160, type: 'Egreso', reference: '25000043', status: 'review', source: 'accounting' },
-  { id: 106, date: '09/01/2026', description: 'W & M SAN NICOLAS S.A.C.', amount: 9158, type: 'Ingreso', reference: '26000003', status: 'possible', source: 'accounting' },
-]
 
 const statusLabels = {
   matched: ['Coincidencia', 'green'],
@@ -54,13 +24,6 @@ function money(value: number) {
 }
 
 function App() {
-  const [session, setSession] = useState<Session | null>(null)
-  const [authReady, setAuthReady] = useState(!supabase)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [authError, setAuthError] = useState<string | null>(
-    supabase ? null : 'Supabase authentication is not configured.',
-  )
   const [screen, setScreen] = useState('Panel')
   const [search, setSearch] = useState('')
   const [selectedBank, setSelectedBank] = useState<number[]>([])
@@ -68,87 +31,93 @@ function App() {
   const [showUpload, setShowUpload] = useState(false)
   const [uploadType, setUploadType] = useState<'bank' | 'accounting'>('bank')
   const [toast, setToast] = useState('')
+  const [bankData, setBankData] = useState<Movement[]>([])
+  const [accountingData, setAccountingData] = useState<Movement[]>([])
+  const [movementsLoading, setMovementsLoading] = useState(true)
+  const [movementsError, setMovementsError] = useState<string | null>(null)
+  const [uploadFiles, setUploadFiles] = useState<File[]>([])
+  const [uploadRows, setUploadRows] = useState<ImportRow[]>([])
+  const [uploadError, setUploadError] = useState<string | null>(null)
+
+  const loadMovements = async () => {
+    try {
+      const data = await fetchMovements()
+      setBankData(data.bank)
+      setAccountingData(data.accounting)
+      setMovementsError(null)
+    } catch (reason) {
+      setMovementsError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setMovementsLoading(false)
+    }
+  }
 
   useEffect(() => {
-    if (!supabase) return
-
     let active = true
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return
-      if (error) setAuthError(error.message)
-      setSession(data.session)
-      setAuthReady(true)
-    })
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession)
-      setAuthReady(true)
-      if (nextSession) setAuthError(null)
-    })
+    fetchMovements()
+      .then(data => {
+        if (!active) return
+        setBankData(data.bank)
+        setAccountingData(data.accounting)
+        setMovementsError(null)
+      })
+      .catch(reason => {
+        if (active) setMovementsError(reason instanceof Error ? reason.message : String(reason))
+      })
+      .finally(() => {
+        if (active) setMovementsLoading(false)
+      })
 
-    return () => {
-      active = false
-      subscription.unsubscribe()
-    }
+    return () => { active = false }
   }, [])
-
-  const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!supabase) {
-      setAuthError('Supabase authentication is not configured.')
-      return
-    }
-
-    setAuthError(null)
-    try {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password })
-      if (error) throw error
-      setSession(data.session)
-    } catch (error) {
-      setAuthError(error instanceof Error ? error.message : String(error))
-    }
-  }
-
-  const handleLogout = async () => {
-    if (!supabase) return
-    const { error } = await supabase.auth.signOut()
-    if (error) setAuthError(error.message)
-  }
 
   const notify = (message: string) => {
     setToast(message)
     window.setTimeout(() => setToast(''), 2600)
   }
 
+  const reconcile = async () => {
+    const matches = findMatches(bankData, accountingData)
+    if (!matches.length) {
+      notify('No se encontraron nuevas coincidencias automáticas')
+      return
+    }
+
+    try {
+      const result = await matchMovements(
+        matches.map(match => match.bankId),
+        matches.map(match => match.accountingId),
+      )
+      setBankData(result.movements.bank)
+      setAccountingData(result.movements.accounting)
+      notify(`${result.updated} movimiento(s) relacionado(s) automáticamente`)
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  const relateSelected = async () => {
+    if (!selectedBank.length || !selectedAccounting.length) return
+
+    try {
+      const result = await matchMovements(selectedBank, selectedAccounting)
+      setBankData(result.movements.bank)
+      setAccountingData(result.movements.accounting)
+      setSelectedBank([])
+      setSelectedAccounting([])
+      notify(`${result.updated} movimiento(s) relacionado(s) manualmente`)
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
   const visibleBank = useMemo(() =>
-    bankMovements.filter(m => `${m.description} ${m.reference} ${m.amount}`.toLowerCase().includes(search.toLowerCase())),
-  [search])
+    bankData.filter(m => `${m.description} ${m.reference} ${m.amount}`.toLowerCase().includes(search.toLowerCase())),
+  [bankData, search])
 
   const visibleAccounting = useMemo(() =>
-    accountingMovements.filter(m => `${m.description} ${m.reference} ${m.amount}`.toLowerCase().includes(search.toLowerCase())),
-  [search])
-
-  if (!session) {
-    return (
-      <div className="login-page">
-        <div className="login-brand">
-          <div className="brand-mark"><Landmark size={28} /></div>
-          <div><strong>ConciBanca</strong><span>Conciliacion inteligente</span></div>
-        </div>
-        <form className="login-card" onSubmit={handleLogin}>
-          <div className="login-icon"><Landmark size={34} /></div>
-          <h1>Bienvenido</h1>
-          <p>{authReady ? 'Accede a tu entorno privado de conciliaciones' : 'Verificando sesión...'}</p>
-          <label>Correo electronico</label>
-          <input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} />
-          <label>Contraseña</label>
-          <input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} />
-          {authError && <p role="alert">{authError}</p>}
-          <button type="submit" disabled={!authReady || !supabase}>Iniciar sesión</button>
-          <small>Acceso privado. La cuenta debe estar creada en Supabase Auth.</small>
-        </form>
-      </div>
-    )
-  }
+    accountingData.filter(m => `${m.description} ${m.reference} ${m.amount}`.toLowerCase().includes(search.toLowerCase())),
+  [accountingData, search])
 
   const nav = [
     ['Panel', LayoutDashboard], ['Empresas', Building2], ['Conciliaciones', ArrowLeftRight],
@@ -198,7 +167,59 @@ function App() {
 
   const openUpload = (type: 'bank' | 'accounting') => {
     setUploadType(type)
+    setUploadFiles([])
+    setUploadRows([])
+    setUploadError(null)
     setShowUpload(true)
+  }
+
+  const handleUploadFiles = async (files: FileList | null) => {
+    const selected = Array.from(files ?? [])
+    setUploadFiles(selected)
+    setUploadRows([])
+    setUploadError(null)
+    if (!selected.length) return
+
+    const spreadsheets = selected.filter(
+      file => /\.(xls|xlsx|csv)$/i.test(file.name) && file.size <= 25 * 1024 * 1024,
+    )
+    const skipped = selected.length - spreadsheets.length
+
+    if (!spreadsheets.length) {
+      setUploadError('Por ahora solo se procesan XLS, XLSX y CSV. Los PDF quedan como referencia.')
+      return
+    }
+
+    try {
+      const rows: ImportRow[] = []
+      for (const file of spreadsheets) {
+        rows.push(...parseWorkbookData(await file.arrayBuffer()))
+      }
+
+      setUploadRows(rows)
+      if (!rows.length) {
+        setUploadError('No se encontraron movimientos. Se esperan columnas de fecha, descripción e importe (o cargo/abono).')
+      } else {
+        notify(`${rows.length} movimiento(s) detectado(s)${skipped ? `; ${skipped} archivo(s) omitido(s)` : ''}`)
+      }
+    } catch (reason) {
+      setUploadError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  const handleImport = async () => {
+    if (!uploadRows.length) return
+
+    try {
+      const result = await importMovements(uploadType, uploadRows)
+      await loadMovements()
+      setShowUpload(false)
+      setUploadFiles([])
+      setUploadRows([])
+      notify(`${result.added} movimiento(s) importado(s)`)
+    } catch (reason) {
+      setUploadError(reason instanceof Error ? reason.message : String(reason))
+    }
   }
 
   return (
@@ -216,8 +237,8 @@ function App() {
           ))}
         </nav>
         <div className="sidebar-user">
-          <div className="avatar">CO</div>
-          <div><strong>Contador demo</strong><span>Acceso completo</span></div>
+          <div className="avatar">CL</div>
+          <div><strong>Contador local</strong><span>Modo local · sin credenciales</span></div>
         </div>
       </aside>
 
@@ -229,7 +250,6 @@ function App() {
           </div>
           <div className="top-actions">
             <button className="icon-button" title="Buscar"><Search size={18} /></button>
-            <button className="icon-button" title="Cerrar sesión" onClick={handleLogout}><LogOut size={18} /></button>
             <button className="primary" onClick={() => openUpload('bank')}><Plus size={17} /> Nueva conciliacion</button>
           </div>
         </header>
@@ -244,8 +264,10 @@ function App() {
             </div>
             <div className="search-row">
               <div className="search"><Search size={16} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar fecha, importe, referencia o nombre" /></div>
-              <button className="secondary" onClick={() => notify('Conciliacion ejecutada nuevamente')}><ArrowLeftRight size={16} /> Reconciliar</button>
+              <button className="secondary" onClick={() => { void reconcile() }}><ArrowLeftRight size={16} /> Reconciliar</button>
             </div>
+            {movementsLoading && <p className="workspace-note">Cargando movimientos...</p>}
+            {movementsError && <p role="alert" className="workspace-note">{movementsError}</p>}
             <div className="movement-grid">
               <MovementPanel title="MOVIMIENTOS BANCARIOS" movements={visibleBank} selected={selectedBank} setSelected={setSelectedBank} />
               <MovementPanel title="MOVIMIENTOS CONTABLES" movements={visibleAccounting} selected={selectedAccounting} setSelected={setSelectedAccounting} />
@@ -253,7 +275,7 @@ function App() {
             <div className="relation-bar">
               <span>{selectedBank.length + selectedAccounting.length} movimientos seleccionados</span>
               <button className="secondary" onClick={() => { setSelectedBank([]); setSelectedAccounting([]) }}>Limpiar</button>
-              <button className="primary" disabled={!selectedBank.length || !selectedAccounting.length} onClick={() => notify('Movimientos relacionados manualmente')}>Relacionar seleccionados</button>
+              <button className="primary" disabled={!selectedBank.length || !selectedAccounting.length} onClick={() => { void relateSelected() }}>Relacionar seleccionados</button>
             </div>
           </section>
         )}
@@ -271,13 +293,32 @@ function App() {
             <button className="modal-close" onClick={() => setShowUpload(false)}><X size={18} /></button>
             <div className="modal-icon"><UploadCloud size={28} /></div>
             <h3>Cargar documentacion {uploadType === 'bank' ? 'bancaria' : 'contable'}</h3>
-            <p>PDF, XLS, XLSX o CSV · hasta 25 MB por archivo</p>
+            <p>XLS, XLSX o CSV · hasta 25 MB por archivo</p>
             <label className="dropzone">
               <UploadCloud size={30} />
               <strong>Arrastra archivos aqui</strong>
               <span>o haz clic para explorar</span>
-              <input type="file" multiple accept=".pdf,.xls,.xlsx,.csv" onChange={() => notify('Archivo cargado y listo para previsualizar')} />
+              <input type="file" multiple accept=".pdf,.xls,.xlsx,.csv" onChange={event => { void handleUploadFiles(event.target.files) }} />
             </label>
+            {uploadError && <p role="alert" className="upload-error">{uploadError}</p>}
+            {uploadFiles.length > 0 && uploadRows.length === 0 && (
+              <div className="existing-files">
+                {uploadFiles.map(file => <span key={file.name}><FileText size={14} /> {file.name}</span>)}
+              </div>
+            )}
+            {uploadRows.length > 0 && (
+              <div className="existing-files">
+                {uploadRows.slice(0, 4).map((row, index) => (
+                  <span key={`${row.reference}-${index}`}><FileText size={14} /> {row.date} · {row.description} · {money(row.amount)}</span>
+                ))}
+                {uploadRows.length > 4 && <span>... y {uploadRows.length - 4} movimiento(s) más</span>}
+              </div>
+            )}
+            {uploadRows.length > 0 && (
+              <button className="primary import-button" onClick={() => { void handleImport() }}>
+                Importar {uploadRows.length} movimiento(s)
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -309,11 +350,13 @@ function Dashboard({ setScreen, exportExcel }: { setScreen: (value: string) => v
     return () => { active = false }
   }, [])
 
-  const chartData = [
-    { name: 'Bancario', valor: 228518 },
-    { name: 'Contable', valor: 221000 },
-    { name: 'Conciliado', valor: 185829 },
-  ]
+  const chartData = metrics
+    ? [
+        { name: 'Bancarios', valor: metrics.bankMovements },
+        { name: 'Contables', valor: metrics.accountingMovements },
+        { name: 'Conciliados', valor: metrics.matched },
+      ]
+    : []
   return (
     <div className="page">
       <div className="summary-grid">
@@ -331,9 +374,9 @@ function Dashboard({ setScreen, exportExcel }: { setScreen: (value: string) => v
             <BarChart data={chartData} margin={{ top: 20, right: 10, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} />
               <XAxis dataKey="name" />
-              <YAxis tickFormatter={v => `${v / 1000}k`} />
-              <Tooltip formatter={(v) => money(Number(v))} />
-              <Bar dataKey="valor" fill="#2864c7" radius={[5, 5, 0, 0]} />
+              <YAxis allowDecimals={false} />
+              <Tooltip formatter={(v) => `${Number(v)} movimientos`} />
+              <Bar dataKey="valor" name="Movimientos" fill="#2864c7" radius={[5, 5, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -345,6 +388,7 @@ function Dashboard({ setScreen, exportExcel }: { setScreen: (value: string) => v
             </button>
           ))}
           {!reconciliations && !error && <p aria-live="polite">Cargando conciliaciones...</p>}
+          {reconciliations && reconciliations.length === 0 && <p>No hay conciliaciones registradas.</p>}
         </div>
       </div>
       <div className="card action-card">
@@ -373,7 +417,7 @@ function MovementPanel({ title, movements, selected, setSelected }: {
             <button key={m.id} className={`movement-row ${selected.includes(m.id) ? 'selected' : ''}`} onClick={() => toggle(m.id)}>
               <div className={`move-status ${tone}`} />
               <div className="move-main"><strong>{m.description}</strong><span>{m.date} · {m.reference}</span></div>
-              <div className="move-value"><strong className={m.type === 'Ingreso' ? 'positive' : 'negative'}>{m.amount > 0 ? '+' : ''}{money(m.amount)}</strong><span>{label}</span></div>
+              <div className="move-value"><strong className={m.type === 'Ingreso' ? 'positive' : 'negative'}>{m.type === 'Ingreso' ? '+' : '-'}{money(Math.abs(m.amount))}</strong><span>{label}</span></div>
             </button>
           )
         })}

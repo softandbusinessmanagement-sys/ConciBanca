@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  databaseError,
+  getSupabaseClient,
+  methodNotAllowed,
+} from "../lib/supabase.ts";
+
+function createResponse() {
+  return {
+    statusCode: 200,
+    headers: {},
+    body: undefined,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    setHeader(name, value) {
+      this.headers[name] = value;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+}
+
+function withEnv(values, run) {
+  const previous = {};
+  for (const key of Object.keys(values)) previous[key] = process.env[key];
+
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+
+  try {
+    return run();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+test("methodNotAllowed responde 405 indicando GET", () => {
+  const res = createResponse();
+
+  methodNotAllowed(res);
+
+  assert.equal(res.statusCode, 405);
+  assert.equal(res.headers.Allow, "GET");
+  assert.deepEqual(res.body, { error: "Method not allowed." });
+});
+
+test("databaseError no filtra el mensaje interno", () => {
+  const res = createResponse();
+  const originalConsoleError = console.error;
+  console.error = () => {};
+
+  try {
+    databaseError(res, new Error("relation secret_table does not exist"));
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(res.statusCode, 500);
+  assert.deepEqual(res.body, { error: "Unable to load data from Supabase." });
+});
+
+test("getSupabaseClient exige configuración de Supabase", () => {
+  const res = createResponse();
+
+  withEnv({ SUPABASE_URL: undefined, SUPABASE_PUBLISHABLE_KEY: undefined }, () => {
+    const client = getSupabaseClient({ headers: {} }, res);
+
+    assert.equal(client, null);
+    assert.equal(res.statusCode, 503);
+  });
+});
+
+test("getSupabaseClient exige un token Bearer", () => {
+  const res = createResponse();
+
+  withEnv(
+    {
+      SUPABASE_URL: "https://example.supabase.co",
+      SUPABASE_PUBLISHABLE_KEY: "test-publishable-key",
+    },
+    () => {
+      assert.equal(getSupabaseClient({ headers: {} }, res), null);
+      assert.equal(res.statusCode, 401);
+
+      const malformed = createResponse();
+      assert.equal(getSupabaseClient({ headers: { authorization: "Basic abc" } }, malformed), null);
+      assert.equal(malformed.statusCode, 401);
+    },
+  );
+});
+
+test("getSupabaseClient crea el cliente con una sesión válida", () => {
+  const res = createResponse();
+
+  withEnv(
+    {
+      SUPABASE_URL: "https://example.supabase.co",
+      SUPABASE_PUBLISHABLE_KEY: "test-publishable-key",
+    },
+    () => {
+      const client = getSupabaseClient(
+        { headers: { authorization: "Bearer test-access-token" } },
+        res,
+      );
+
+      assert.notEqual(client, null);
+      assert.equal(res.statusCode, 200);
+    },
+  );
+});

@@ -31,7 +31,14 @@ alter table public.companies enable row level security;
 alter table public.reconciliations enable row level security;
 alter table public.dashboard_metrics enable row level security;
 
+revoke all on public.companies, public.reconciliations, public.dashboard_metrics
+  from public, anon, authenticated;
+grant usage on schema public to authenticated;
 grant select on public.companies, public.reconciliations, public.dashboard_metrics to authenticated;
+
+drop policy if exists "Public read companies" on public.companies;
+drop policy if exists "Public read reconciliations" on public.reconciliations;
+drop policy if exists "Public read dashboard metrics" on public.dashboard_metrics;
 
 drop policy if exists "Authenticated read companies" on public.companies;
 create policy "Authenticated read companies"
@@ -53,11 +60,7 @@ values (
   'Banco de la Nacion',
   'PEN'
 )
-on conflict (short_name) do update set
-  name = excluded.name,
-  account = excluded.account,
-  bank = excluded.bank,
-  currency = excluded.currency;
+on conflict (short_name) do nothing;
 
 insert into public.reconciliations (
   name,
@@ -77,13 +80,7 @@ values (
   0.00,
   'CUADRADA'
 )
-on conflict (name) do update set
-  company = excluded.company,
-  period_start = excluded.period_start,
-  period_end = excluded.period_end,
-  bank_balance = excluded.bank_balance,
-  statement_balance = excluded.statement_balance,
-  status = excluded.status;
+on conflict (name) do nothing;
 
 insert into public.dashboard_metrics (
   id,
@@ -94,9 +91,4 @@ insert into public.dashboard_metrics (
   percentage
 )
 values (1, 47, 39, 31, 5926.33, 82)
-on conflict (id) do update set
-  bank_movements = excluded.bank_movements,
-  accounting_movements = excluded.accounting_movements,
-  matched = excluded.matched,
-  difference = excluded.difference,
-  percentage = excluded.percentage;
+on conflict (id) do nothing;

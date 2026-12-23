@@ -4,7 +4,6 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
-  envDir: '..',
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:3001',

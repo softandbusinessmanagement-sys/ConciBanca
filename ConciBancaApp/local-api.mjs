@@ -1,52 +1,111 @@
 import { createServer } from 'node:http'
-import health from './api/health.ts'
-import companies from './api/companies.ts'
-import reconciliations from './api/reconciliations.ts'
-import dashboard from './api/dashboard.ts'
+import {
+  getCompanies,
+  getDashboard,
+  getMovements,
+  getReconciliations,
+  importMovements,
+  matchMovements,
+  resetDatabase,
+} from './server/store.mjs'
 
-const handlers = new Map([
-  ['/api/health', health],
-  ['/api/companies', companies],
-  ['/api/reconciliations', reconciliations],
-  ['/api/dashboard', dashboard],
-])
+const MAX_BODY_BYTES = 5 * 1024 * 1024
+
+function send(res, status, body) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  })
+  res.end(JSON.stringify(body))
+}
+
+async function readJson(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > MAX_BODY_BYTES) {
+      throw Object.assign(new Error('El cuerpo de la solicitud es demasiado grande.'), { status: 413 })
+    }
+    chunks.push(chunk)
+  }
+  if (!chunks.length) return {}
+
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw Object.assign(new Error('El cuerpo debe ser JSON válido.'), { status: 400 })
+  }
+}
+
+const routes = [
+  {
+    path: '/api/health',
+    methods: { GET: () => ({ status: 'ok', service: 'ConciBanca API local' }) },
+  },
+  {
+    path: '/api/companies',
+    methods: { GET: () => getCompanies() },
+  },
+  {
+    path: '/api/reconciliations',
+    methods: { GET: () => getReconciliations() },
+  },
+  {
+    path: '/api/dashboard',
+    methods: { GET: () => getDashboard() },
+  },
+  {
+    path: '/api/movements',
+    methods: { GET: () => getMovements() },
+  },
+  {
+    path: '/api/movements/match',
+    methods: { POST: body => matchMovements({ bankIds: body.bankIds, accountingIds: body.accountingIds }) },
+  },
+  {
+    path: '/api/movements/import',
+    methods: { POST: body => importMovements(body.source, body.movements) },
+  },
+  {
+    path: '/api/reset',
+    methods: {
+      POST: () => {
+        resetDatabase()
+        return { restored: true }
+      },
+    },
+  },
+]
 
 const server = createServer(async (req, res) => {
   const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
-  const handler = handlers.get(pathname)
+  const route = routes.find(candidate => candidate.path === pathname)
 
-  if (!handler) {
-    res.writeHead(404, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ error: 'Not found.' }))
+  if (!route) {
+    send(res, 404, { error: 'Ruta no encontrada.' })
     return
   }
 
-  const vercelResponse = {
-    status(code) {
-      res.statusCode = code
-      return this
-    },
-    setHeader(name, value) {
-      res.setHeader(name, value)
-    },
-    json(body) {
-      res.setHeader('Content-Type', 'application/json')
-      res.end(JSON.stringify(body))
-      return this
-    },
+  const handler = route.methods[req.method ?? 'GET']
+  if (!handler) {
+    res.setHeader('Allow', Object.keys(route.methods).join(', '))
+    send(res, 405, { error: 'Método no permitido.' })
+    return
   }
 
   try {
-    await handler(req, vercelResponse)
+    const body = req.method === 'POST' ? await readJson(req) : undefined
+    send(res, 200, await handler(body, req))
   } catch (error) {
-    console.error('Local API request failed:', error)
-    if (!res.headersSent) {
-      res.writeHead(500, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: 'Internal server error.' }))
-    }
+    console.error('Local API request failed:', error.message)
+    send(res, error.status ?? 500, {
+      error: error.status ? error.message : 'Error interno del servidor local.',
+    })
   }
 })
 
-server.listen(3001, '127.0.0.1', () => {
-  console.log('Local API listening on http://127.0.0.1:3001')
+const port = Number(process.env.PORT ?? 3001)
+server.listen(port, '127.0.0.1', () => {
+  console.log(`Local API listening on http://127.0.0.1:${port}`)
 })
